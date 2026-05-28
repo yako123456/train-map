@@ -1,65 +1,123 @@
-import Image from "next/image";
+"use client";
+
+
+import edges from "../data/stations.json";
+import stationLocations from "../data/stationLocations.json";
+import { getReachableStations } from "../lib/search";
+import dynamic from "next/dynamic";
+import { useState } from "react";
+
+
+const Map = dynamic(() => import("../components/Map"), { ssr: false });
+
+type StationMarker = {
+  name: string;
+  time: number;
+  position: [number, number];
+};
+
 
 export default function Home() {
+  const [station, setStation] = useState("");
+  const [position, setPosition] = useState<[number, number] | null>(null);
+  const [reachableStations, setReachableStations] = useState<Record<string, number>>({});
+  const [stationMarkers, setStationMarkers] = useState<StationMarker[]>([]);
+
+  const searchStation = async () => {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?q=${station}&format=json`
+    );
+    const data = await res.json();
+
+    if (data.length > 0) {
+      const lat = parseFloat(data[0].lat);
+      const lon = parseFloat(data[0].lon);
+
+      setPosition([lat, lon]);
+    } else {
+      alert("駅が見つかりません");
+    }
+  };
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <main style={{ height: "100vh", width: "100%" }}>
+      <div
+        style={{
+          position: "absolute",
+          top: 10,
+          right: 10,
+          zIndex: 1000,
+          background: "white",
+          padding: "10px",
+          borderRadius: "8px",
+        }}>
+        <input
+          type="text"
+          placeholder="駅名を入力"
+          value={station}
+          onChange={(e) => setStation(e.target.value)}
+          style={{
+            color: "black",
+            backgroundColor: "white",
+            border: "1px solid gray",
+            padding: "4px",
+          }}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+        <button
+            style={{
+                display: "block",
+                marginTop: "8px",
+                color: "black",
+                backgroundColor: "lightgray",
+                padding: "5px",
+                cursor: "pointer",
+            }}
+            onClick={() => {
+              const result = getReachableStations(edges, station, 10);
+              setReachableStations(result);
+
+              const markers = Object.entries(result)
+                .map(([name, time]) => {
+                  const pos = stationLocations[name as keyof typeof stationLocations];
+
+                  if (!pos) return null;
+
+                  return {
+                    name,
+                    time,
+                    position: pos as [number, number],
+                  };
+                })
+                .filter((item): item is StationMarker => item !== null);
+
+              setStationMarkers(markers);
+
+              console.log(result);
+              console.log(markers);
+            }}
             >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+          10分で行ける駅
+        </button>
+        <div
+        style={{
+          marginTop: "10px",
+          color: "black",
+          fontSize: "14px",
+        }}
+      >
+        <strong>到達可能駅</strong>
+
+        <ul style={{ paddingLeft: "18px", marginTop: "5px" }}>
+          {Object.entries(reachableStations).map(([name, time]) => (
+            <li key={name}>
+              {name}：{time}分
+            </li>
+          ))}
+        </ul>
+      </div>
+      </div>
+      
+      <Map position={position} stationMarkers={stationMarkers}/>
+    </main>
   );
 }
