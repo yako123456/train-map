@@ -62,7 +62,7 @@ class MinHeap {
 
 /**
  * 出発駅から maxTime 分以内に行ける駅と、その所要時間（分）を返す。
- * 路線が変わるときは TRANSFER_MINUTES を足す。
+ * 路線が変わるとき（直通運転を除く）と、来た駅へ折り返すときは TRANSFER_MINUTES を足す。
  */
 export function getReachableStations(
   edges: Edge[],
@@ -109,10 +109,13 @@ export function getReachableStations(
     }
 
     for (const next of graph[current.station] ?? []) {
+      // 来た駅へ折り返すときは、いったん降りて反対方向に乗り直すので乗り換えとして扱う
+      // （直通運転で路線名が変わった直後に折り返して、乗り換え時間を省けてしまうのを防ぐ）
+      const isTurnBack = current.prev !== null && next.to === current.prev;
       const isTransfer =
         current.line !== null &&
-        current.line !== next.line &&
-        !isThrough(current, next.line, next.to);
+        (isTurnBack ||
+          (current.line !== next.line && !isThrough(current, next.line, next.to)));
       const transfer = isTransfer ? TRANSFER_MINUTES : 0;
       const nextState: State = {
         station: next.to,

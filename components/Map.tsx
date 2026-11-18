@@ -3,16 +3,9 @@
 import { MapContainer, TileLayer, CircleMarker, Popup, useMap } from "react-leaflet";
 import { useEffect } from "react";
 import L from "leaflet";
+import type { StationMarker } from "../lib/stations";
 
-type StationMarker = {
-  id: string;
-  name: string;
-  time: number;
-  position: [number, number];
-  kind: "jr" | "other" | "both";
-};
-
-// 駅の種類ごとの点の色（JR: 緑 / JR以外: 青 / 両方: 赤）
+// 駅の種類ごとの点の色（JR: 緑 / JR以外: 青 / 両方: 赤）。凡例（app/page.tsx）と同じ色にする
 const KIND_COLORS = {
   jr: "#16a34a",
   other: "#2563eb",
@@ -49,14 +42,10 @@ export default function Map({
   stationMarkers: StationMarker[];
 }) {
   return (
-    <div style={{ height: "100vh", width: "100vw" }}>
-      <MapContainer
-        center={[35.6895, 139.6917]}
-        zoom={10}
-        style={{ height: "100%", width: "100%" }}
-      >
+    <div className="h-full w-full">
+      <MapContainer center={[35.6895, 139.6917]} zoom={10} className="h-full w-full">
         <TileLayer
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         />
 
