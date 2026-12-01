@@ -16,6 +16,9 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
     command: `npm run build && npm run start -- --port ${PORT}`,
+    // CI の configure-pages は GITHUB_PAGES=true を設定する。静的書き出しだと next start が使えないので、
+    // E2E 用のビルドでは通常モードにする（GitHub Pages 用のビルドは CI の別のステップで行う）
+    env: { GITHUB_PAGES: "false" },
     url: `http://localhost:${PORT}`,
     reuseExistingServer: !process.env.CI,
     timeout: 240_000,
