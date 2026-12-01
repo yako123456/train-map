@@ -1,27 +1,56 @@
 @import "leaflet/dist/leaflet.css";
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+/* 日本語を表示するので、OS に入っている日本語フォントを使う（Web フォントは読み込まない） */
+@theme {
+  --font-sans:
+    system-ui, -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP",
+    "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: #ffffff;
+  color: #171717;
+  font-family: var(--font-sans);
+}
+
+/* 出発駅のピン（地図上で他の駅と見分けやすくする） */
+.start-pin {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border: 3px solid #ffffff;
+  border-radius: 50% 50% 50% 0;
+  background: #111827;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.45);
+  transform: rotate(-45deg);
+}
+
+.start-pin span {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #facc15;
+  font-size: 12px;
+  font-weight: 700;
+  transform: rotate(45deg);
+}
+
+.start-tooltip {
+  font-weight: 700;
+}
+
+/* 凡例の出発駅マーク */
+.start-legend {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 2px solid #ffffff;
+  border-radius: 50% 50% 50% 0;
+  background: #111827;
+  box-shadow: 0 0 0 1px #111827;
+  transform: rotate(-45deg);
+  vertical-align: -1px;
 }
