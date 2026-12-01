@@ -3,6 +3,9 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+  # プルリクエストではテストとビルドだけ行い、デプロイはしない
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +14,8 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  # プルリクエストの実行がデプロイを止めないように、グループを分ける
+  group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
   cancel-in-progress: true
 
 jobs:
@@ -37,11 +41,13 @@ jobs:
           # SNS のプレビュー画像などの絶対 URL に使う（例: https://<user>.github.io/train-map）
           SITE_URL: ${{ steps.pages.outputs.base_url }}
       - run: touch out/.nojekyll
-      - uses: actions/upload-pages-artifact@v3
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
         with:
           path: out
 
   deploy:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     environment:
