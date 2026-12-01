@@ -23,12 +23,19 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - id: pages
+        uses: actions/configure-pages@v5
       - run: npm ci
       - run: npm run lint
       - run: npm test
+      # 画面の E2E テスト（ビルドしたアプリを起動して Chromium で操作する）
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
       - run: npm run build
         env:
           GITHUB_PAGES: "true"
+          # SNS のプレビュー画像などの絶対 URL に使う（例: https://<user>.github.io/train-map）
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
       - run: touch out/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:

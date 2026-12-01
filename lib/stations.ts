@@ -4,15 +4,6 @@ export type StationKind = "jr" | "other" | "both";
 
 export type Station = { name: string; position: [number, number]; kind: StationKind };
 
-// 地図と一覧に表示する到達可能駅
-export type StationMarker = {
-  id: string;
-  name: string;
-  time: number;
-  position: [number, number];
-  kind: StationKind;
-};
-
 // 入力された駅名を検索用に整える（前後の空白と末尾の「駅」を取り除く）
 export function normalizeStationName(input: string): string {
   return input.trim().replace(/駅$/, "").trim();
@@ -44,3 +35,16 @@ export function stationLabel(name: string, lines: string[] = [], maxLines = 2): 
   const more = lines.length > maxLines ? ` ほか${lines.length - maxLines}路線` : "";
   return `${name}（${shown}${more}）`;
 }
+
+// 駅の種類ごとの点の色（JR: 緑 / JR以外: 青 / 両方: 赤）
+export const KIND_COLORS: Record<StationKind, string> = {
+  jr: "#16a34a",
+  other: "#2563eb",
+  both: "#dc2626",
+};
+
+export const KIND_LABELS: Record<StationKind, string> = {
+  jr: "JR",
+  other: "JR以外",
+  both: "両方",
+};
