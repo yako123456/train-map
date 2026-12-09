@@ -9,6 +9,8 @@ export type StationMarker = {
   id: string;
   name: string;
   time: number;
+  // 乗り換えの回数（直通運転は数えない）
+  transfers: number;
   position: [number, number];
   kind: StationKind;
 };

@@ -61,6 +61,15 @@ class MinHeap {
 }
 
 /**
+ * 経路の 1 区間: line に乗って station に着いた。
+ * transfer は、この区間に乗る前に乗り換え（折り返しを含む）をしたかどうか
+ */
+export type RouteStep = { station: string; line: string; transfer: boolean };
+
+// 行ける駅ごとの所要時間（分）と、出発駅からの経路（出発駅自身は steps が空）
+export type Reached = { time: number; steps: RouteStep[] };
+
+/**
  * 出発駅から maxTime 分以内に行ける駅と、その所要時間（分）を返す。
  * 路線が変わるとき（直通運転を除く）と、来た駅へ折り返すときは TRANSFER_MINUTES を足す。
  */
@@ -70,6 +79,22 @@ export function getReachableStations(
   maxTime: number,
   throughs: Through[] = []
 ): Record<string, number> {
+  const result: Record<string, number> = {};
+  for (const [id, r] of Object.entries(getReachableRoutes(edges, start, maxTime, throughs))) {
+    result[id] = r.time;
+  }
+  return result;
+}
+
+/**
+ * getReachableStations と同じ探索をして、所要時間に加えて最短の経路も返す
+ */
+export function getReachableRoutes(
+  edges: Edge[],
+  start: string,
+  maxTime: number,
+  throughs: Through[] = []
+): Record<string, Reached> {
   // "駅|乗ってきた路線|乗る路線" -> 直通になる「来た駅」「行く駅」の条件
   const throughRules: Record<string, { from: string[]; to: string[] }[]> = {};
   for (const [station, lineA, nbA, lineB, nbB] of throughs) {
@@ -92,20 +117,25 @@ export function getReachableStations(
 
   // 「どの駅に、どの路線で、どの駅から来たか」ごとに最短時間を記録する（ダイクストラ法）
   const best: Record<string, number> = {};
+  // 経路を復元するため、状態ごとに「1 つ前の状態」と「乗り換えたか」を記録する
+  const parent: Record<string, { key: string; transfer: boolean }> = {};
   const stateKey = (s: State) => `${s.station}|${s.line ?? ""}|${s.prev ?? ""}`;
   const queue = new MinHeap();
   const first: State = { station: start, line: null, prev: null, time: 0 };
   queue.push(first);
   best[stateKey(first)] = 0;
 
-  const reachable: Record<string, number> = {};
+  // 駅ごとの最短時間と、そのときの状態
+  const reached: Record<string, { time: number; key: string; state: State }> = {};
+  const states: Record<string, State> = { [stateKey(first)]: first };
 
   while (queue.size > 0) {
     const current = queue.pop();
-    if (current.time > best[stateKey(current)]) continue;
+    const currentKey = stateKey(current);
+    if (current.time > best[currentKey]) continue;
 
-    if (reachable[current.station] === undefined || reachable[current.station] > current.time) {
-      reachable[current.station] = current.time;
+    if (reached[current.station] === undefined || reached[current.station].time > current.time) {
+      reached[current.station] = { time: current.time, key: currentKey, state: current };
     }
 
     for (const next of graph[current.station] ?? []) {
@@ -128,10 +158,23 @@ export function getReachableStations(
       const key = stateKey(nextState);
       if (best[key] === undefined || best[key] > nextState.time) {
         best[key] = nextState.time;
+        parent[key] = { key: currentKey, transfer: isTransfer };
+        states[key] = nextState;
         queue.push(nextState);
       }
     }
   }
 
-  return reachable;
+  const result: Record<string, Reached> = {};
+  for (const [id, r] of Object.entries(reached)) {
+    const steps: RouteStep[] = [];
+    let key = r.key;
+    while (parent[key]) {
+      const st = states[key];
+      steps.push({ station: st.station, line: st.line!, transfer: parent[key].transfer });
+      key = parent[key].key;
+    }
+    result[id] = { time: r.time, steps: steps.reverse() };
+  }
+  return result;
 }

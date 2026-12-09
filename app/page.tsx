@@ -1,10 +1,17 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
 import railway from "../data/railway.json";
 import stationKana from "../data/station-kana.json";
-import { getReachableStations, type Edge, type Through } from "../lib/search";
+import {
+  getReachableRoutes,
+  TRANSFER_MINUTES,
+  type Edge,
+  type Reached,
+  type Through,
+} from "../lib/search";
+import { countTransfers, summarizeRoute } from "../lib/route";
 import {
   findStationIds,
   linesByStation,
@@ -15,6 +22,10 @@ import {
 } from "../lib/stations";
 
 const Map = dynamic(() => import("../components/Map"), { ssr: false });
+
+// 経路の区間ごとの線の色（components/Map.tsx の ROUTE_COLORS と同じ）。
+// Map は地図ライブラリをブラウザでだけ読み込むため、ここでは値を直接持つ
+const ROUTE_COLORS = ["#f59e0b", "#7c3aed", "#0891b2", "#db2777", "#65a30d"];
 
 const MAX_MINUTES = 180;
 
@@ -38,6 +49,10 @@ export default function Home() {
   const [position, setPosition] = useState<[number, number] | null>(null);
   const [stationMarkers, setStationMarkers] = useState<StationMarker[]>([]);
   const [startLabel, setStartLabel] = useState<string | null>(null);
+  const [startId, setStartId] = useState<string | null>(null);
+  // 行ける駅ごとの経路と、一覧・地図で選んだ駅
+  const [routes, setRoutes] = useState<Record<string, Reached>>({});
+  const [selectedStation, setSelectedStation] = useState<string | null>(null);
   // 同じ名前の駅が複数あるときの候補（駅ID）
   const [candidates, setCandidates] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -54,6 +69,9 @@ export default function Home() {
     setStationMarkers([]);
     setPosition(null);
     setStartLabel(null);
+    setStartId(null);
+    setRoutes({});
+    setSelectedStation(null);
   }
 
   function showError(message: string) {
@@ -69,18 +87,24 @@ export default function Home() {
       return;
     }
 
-    const result = getReachableStations(edges, startId, maxMinutes, throughs);
+    const result = getReachableRoutes(edges, startId, maxMinutes, throughs);
+    // 出発駅そのものは一覧・地図の到達可能駅に含めない
     const markers: StationMarker[] = Object.entries(result)
-      .map(([id, time]) => ({
+      .filter(([id]) => id !== startId)
+      .map(([id, r]) => ({
         id,
         name: stations[id].name,
-        time: Math.round(time),
+        time: Math.round(r.time),
+        transfers: countTransfers(r.steps),
         position: stations[id].position,
         kind: stations[id].kind,
       }))
       .sort((a, b) => a.time - b.time);
 
     setStationMarkers(markers);
+    setRoutes(result);
+    setStartId(startId);
+    setSelectedStation(null);
     setPosition(stations[startId].position);
     // 同じ名前の駅があるときだけ、路線名を添えて区別する
     const startName = stations[startId].name;
@@ -145,10 +169,43 @@ export default function Home() {
     }
   }
 
+  // 選んだ駅までの経路（区間の一覧と、地図に引く線）
+  const selectedRoute = useMemo(
+    () =>
+      selectedStation && startId && routes[selectedStation]
+        ? summarizeRoute(startId, routes[selectedStation].steps)
+        : [],
+    [selectedStation, startId, routes],
+  );
+  const routeLines = useMemo(
+    () =>
+      selectedRoute.map((seg, i) => ({
+        positions: seg.stations.map((id) => stations[id].position),
+        color: ROUTE_COLORS[i % ROUTE_COLORS.length],
+      })),
+    [selectedRoute],
+  );
+  const transferPoints = selectedRoute.slice(1).map((seg) => stations[seg.from].position);
+
+  // 地図で駅を選んだときも、一覧のその駅が見えるようにスクロールする
+  useEffect(() => {
+    if (selectedStation === null) return;
+    document
+      .getElementById(`station-item-${selectedStation}`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [selectedStation]);
+
+  function toggleStation(id: string) {
+    setSelectedStation((current) => (current === id ? null : id));
+  }
+
   return (
     <main className="relative h-dvh w-full">
       {/* スマホでは左上のズームボタンを避けて上に、PC では右上に置く（右下の地図の出典表示を隠さない） */}
-      <div className="absolute top-2 right-2 left-14 z-[1000] rounded-lg bg-white p-2.5 text-sm text-black shadow-md sm:top-2.5 sm:right-2.5 sm:left-auto sm:w-64">
+      <div
+        data-search-panel
+        className="absolute top-2 right-2 left-14 z-[1000] rounded-lg bg-white p-2.5 text-sm text-black shadow-md sm:top-2.5 sm:right-2.5 sm:left-auto sm:w-64"
+      >
         <form onSubmit={handleSubmit} className="flex flex-wrap items-end gap-2">
           <div className="relative flex min-w-0 flex-1 flex-col gap-1 sm:basis-full">
             <label htmlFor="station-input" className="text-xs text-gray-600">
@@ -259,12 +316,52 @@ export default function Home() {
               到達可能駅（{stationMarkers.length}駅）
             </summary>
             <p className="mt-1 text-xs text-gray-600">出発: {startLabel}</p>
-            <ul className="mt-1 max-h-[30vh] list-disc overflow-y-auto pl-5 sm:max-h-[50vh]">
-              {stationMarkers.map((marker) => (
-                <li key={marker.id}>
-                  {marker.name}：約{marker.time}分
-                </li>
-              ))}
+            <p className="mt-1 text-xs text-gray-500">駅を選ぶと経路を表示します</p>
+            <ul className="mt-1 max-h-[30vh] overflow-y-auto sm:max-h-[50vh]">
+              {stationMarkers.map((marker) => {
+                const selected = marker.id === selectedStation;
+                return (
+                  <li key={marker.id} id={`station-item-${marker.id}`}>
+                    <button
+                      type="button"
+                      aria-expanded={selected}
+                      onClick={() => toggleStation(marker.id)}
+                      className={`flex w-full cursor-pointer items-baseline justify-between gap-2 rounded px-1 py-0.5 text-left hover:bg-gray-100 ${selected ? "bg-gray-100 font-bold" : ""}`}
+                    >
+                      <span>{marker.name}</span>
+                      <span className="shrink-0 text-xs text-gray-600">
+                        約{marker.time}分
+                        {marker.transfers > 0 && `・乗換${marker.transfers}回`}
+                      </span>
+                    </button>
+                    {selected && (
+                      <ol className="mt-0.5 mb-1.5 ml-1 border-l-2 border-gray-300 pl-2 text-xs">
+                        {selectedRoute.map((seg, i) => (
+                          <li key={i} className="py-0.5">
+                            {i > 0 && (
+                              <p className="text-gray-600">
+                                {seg.through
+                                  ? `${stations[seg.from].name}から直通運転`
+                                  : `${stations[seg.from].name}で乗り換え（${seg.line === selectedRoute[i - 1].line ? "折り返し・" : ""}+${TRANSFER_MINUTES}分）`}
+                              </p>
+                            )}
+                            <p>
+                              <span
+                                className="mr-1 inline-block h-2 w-2 rounded-full"
+                                style={{ backgroundColor: ROUTE_COLORS[i % ROUTE_COLORS.length] }}
+                              />
+                              {seg.line}
+                            </p>
+                            <p className="text-gray-600">
+                              {stations[seg.from].name} → {stations[seg.to].name}（{seg.stops}駅）
+                            </p>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </details>
         )}
@@ -279,7 +376,15 @@ export default function Home() {
         </p>
       </div>
 
-      <Map position={position} stationMarkers={stationMarkers} />
+      <Map
+        position={position}
+        startName={startId ? stations[startId].name : null}
+        stationMarkers={stationMarkers}
+        selectedId={selectedStation}
+        onSelect={setSelectedStation}
+        route={routeLines}
+        transferPoints={transferPoints}
+      />
     </main>
   );
 }
