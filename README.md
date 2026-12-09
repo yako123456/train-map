@@ -48,10 +48,13 @@ npm run build
 1. [国土数値情報 鉄道データ（N02）](https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2024.html) から `N02-24_GML.zip` をダウンロードして展開
 2. `node scripts/build-railway-data.mjs <展開したフォルダ>/UTF-8`
 
+駅の読み仮名 `data/station-kana.json` は Wikidata から取得しています。`data/railway.json` を作り直したら、続けて `node scripts/build-station-kana.mjs` を実行してください（Wikidata に読みがない駅は、スクリプト内の `MANUAL_KANA` で補っています）。
+
 ## クレジット
 
 - 鉄道データ: 「[国土数値情報（鉄道データ）](https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2024.html)」（国土交通省）を加工して作成（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）
   - 加工内容: 一都三県周辺の駅・路線の抽出、同名で近い駅の統合、駅間所要時間の推定、直通運転の設定
+- 駅の読み仮名: [Wikidata](https://www.wikidata.org/)（[CC0](https://creativecommons.org/publicdomain/zero/1.0/)）の「仮名表記」を駅名・座標で突き合わせて使用（一部は手動で補完）
 - 地図: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors（ODbL）
 - ライブラリ: Leaflet（BSD-2-Clause）、React Leaflet（Hippocratic License 2.1）、Next.js・React（MIT）
 

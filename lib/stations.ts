@@ -44,3 +44,44 @@ export function stationLabel(name: string, lines: string[] = [], maxLines = 2): 
   const more = lines.length > maxLines ? ` ほか${lines.length - maxLines}路線` : "";
   return `${name}（${shown}${more}）`;
 }
+
+// カタカナをひらがなにそろえる（読み仮名の検索用）
+export function toHiragana(input: string): string {
+  return input
+    .normalize("NFKC")
+    .replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+}
+
+// 入力途中の文字から駅の候補IDを返す。駅名（漢字）と読み仮名（ひらがな・カタカナ）のどちらでも探せる
+// 並び順は 完全一致 → 前方一致 → 部分一致、同じ順位なら名前が短い順
+export function suggestStationIds(
+  stations: Record<string, Station>,
+  input: string,
+  kana: Record<string, string> = {},
+  limit = 8,
+): string[] {
+  const query = normalizeStationName(input);
+  if (query === "") return [];
+  const kanaQuery = toHiragana(query).replace(/えき$/, "");
+
+  const rankOf = (text: string | undefined, q: string) => {
+    if (!text || q === "") return 3;
+    if (text === q) return 0;
+    if (text.startsWith(q)) return 1;
+    if (text.includes(q)) return 2;
+    return 3;
+  };
+  const ranks: Record<string, number> = {};
+  for (const id of Object.keys(stations)) {
+    const rank = Math.min(rankOf(stations[id].name, query), rankOf(kana[id], kanaQuery));
+    if (rank < 3) ranks[id] = rank;
+  }
+
+  return Object.keys(ranks)
+    .sort((a, b) => {
+      const na = stations[a].name;
+      const nb = stations[b].name;
+      return ranks[a] - ranks[b] || na.length - nb.length || na.localeCompare(nb, "ja");
+    })
+    .slice(0, limit);
+}
