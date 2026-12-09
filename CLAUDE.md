@@ -3,18 +3,22 @@
 ## コマンド
 - `npm run dev` … 開発サーバー（http://localhost:3000、`--webpack` 付き）
 - `npm test` … 単体テスト（`node --test` で .ts を直接実行。Node.js 22.18 以上が必要）
+- `npm run test:e2e` … 画面の E2E テスト（Playwright。`e2e/*.spec.ts`。ビルドしてポート 3100 で起動してから実行する）
 - `npm run lint` / `npm run build`
 - `node scripts/build-railway-data.mjs <N02の展開先>/UTF-8` … `data/railway.json` を作り直す
+- `node scripts/build-station-kana.mjs` … Wikidata から駅の読み仮名を取り直して `data/station-kana.json` を作る（`railway.json` を作り直したら続けて実行する）
 
 ## 構成
 - `app/page.tsx` … 画面の本体（入力・検索・一覧）。地図は `components/Map.tsx`（Leaflet、`ssr: false` で読み込む）
-- `lib/search.ts` … 経路探索（「駅・乗ってきた路線・来た駅」を状態にしたダイクストラ法）
-- `lib/stations.ts` … 駅名の正規化・同名駅の候補など
-- `data/railway.json` … 生成物。手で編集せず、スクリプトで作り直す
+- `lib/search.ts` … 経路探索（「駅・乗ってきた路線・来た駅」を状態にしたダイクストラ法）。`getReachableRoutes` は所要時間と経路を返す
+- `lib/route.ts` … 経路を路線ごとの区間にまとめる・乗り換え回数
+- `lib/stations.ts` … 駅名の正規化・同名駅の候補・入力候補（漢字と読み仮名で検索）など
+- `lib/lines.ts` … 路線の絞り込み（JR のみ・地下鉄を除くなど）。`lib/geo.ts` … 距離と最寄り駅
+- `data/railway.json` / `data/station-kana.json` … 生成物。手で編集せず、スクリプトで作り直す（Wikidata に読みがない駅は `build-station-kana.mjs` の `MANUAL_KANA` で補う）
 
 ## 注意点
 - テストファイルの import は `./search.ts` のように拡張子付きで書く（アプリ側は拡張子なし）
-- `main` への push で GitHub Actions が lint → test → build → Pages へデプロイする。Pages 用ビルドは `GITHUB_PAGES=true` のときだけ静的書き出し＋`basePath: /train-map` になる
+- `main` への push で GitHub Actions が lint → test → E2E → build → Pages へデプロイする（プルリクエストではデプロイ以外を実行）。Pages 用ビルドは `GITHUB_PAGES=true` のときだけ静的書き出し＋`basePath: /train-map` になる
 - 所要時間は線路距離からの推定（時刻表ではない）。仕組みを変えたら README の説明も直す
 
 ## ODPT（公共交通オープンデータセンター）利用ルール
