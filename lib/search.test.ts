@@ -69,3 +69,9 @@ test("実データ: 東京駅から10分で神田・有楽町に行け、全駅�
   }
   assert.ok(elapsed < 2000, `計算に ${elapsed.toFixed(0)}ms かかった`);
 });
+
+test("乗り換え時間を指定できる", () => {
+  const edges = [edge("A", "B", "L1", 2), edge("B", "C", "L2", 2)];
+  assert.equal(getReachableStations(edges, "A", 100, [], 3).C, 4 + 3);
+  assert.equal(getReachableStations(edges, "A", 100, [], 10).C, 4 + 10);
+});

@@ -5,7 +5,7 @@ export type Edge = {
   time: number;
 };
 
-// 乗り換え 1 回ごとに足す時間（分）
+// 乗り換え 1 回ごとに足す時間（分）の初期値
 export const TRANSFER_MINUTES = 5;
 
 /**
@@ -71,16 +71,18 @@ export type Reached = { time: number; steps: RouteStep[] };
 
 /**
  * 出発駅から maxTime 分以内に行ける駅と、その所要時間（分）を返す。
- * 路線が変わるとき（直通運転を除く）と、来た駅へ折り返すときは TRANSFER_MINUTES を足す。
+ * 路線が変わるとき（直通運転を除く）と、来た駅へ折り返すときは transferMinutes を足す。
  */
 export function getReachableStations(
   edges: Edge[],
   start: string,
   maxTime: number,
-  throughs: Through[] = []
+  throughs: Through[] = [],
+  transferMinutes = TRANSFER_MINUTES
 ): Record<string, number> {
   const result: Record<string, number> = {};
-  for (const [id, r] of Object.entries(getReachableRoutes(edges, start, maxTime, throughs))) {
+  const routes = getReachableRoutes(edges, start, maxTime, throughs, transferMinutes);
+  for (const [id, r] of Object.entries(routes)) {
     result[id] = r.time;
   }
   return result;
@@ -93,7 +95,8 @@ export function getReachableRoutes(
   edges: Edge[],
   start: string,
   maxTime: number,
-  throughs: Through[] = []
+  throughs: Through[] = [],
+  transferMinutes = TRANSFER_MINUTES
 ): Record<string, Reached> {
   // "駅|乗ってきた路線|乗る路線" -> 直通になる「来た駅」「行く駅」の条件
   const throughRules: Record<string, { from: string[]; to: string[] }[]> = {};
@@ -146,7 +149,7 @@ export function getReachableRoutes(
         current.line !== null &&
         (isTurnBack ||
           (current.line !== next.line && !isThrough(current, next.line, next.to)));
-      const transfer = isTransfer ? TRANSFER_MINUTES : 0;
+      const transfer = isTransfer ? transferMinutes : 0;
       const nextState: State = {
         station: next.to,
         line: next.line,

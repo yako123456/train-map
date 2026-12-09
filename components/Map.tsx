@@ -102,7 +102,8 @@ export default function Map({
 
   return (
     <div className="h-full w-full">
-      <MapContainer center={[35.6895, 139.6917]} zoom={10} className="h-full w-full">
+      {/* 駅が多くても軽く描けるように Canvas で描画する */}
+      <MapContainer center={[35.6895, 139.6917]} zoom={10} preferCanvas className="h-full w-full">
         <TileLayer
           url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'

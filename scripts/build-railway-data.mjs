@@ -5,7 +5,7 @@
 //   2. node scripts/build-railway-data.mjs <展開したフォルダ>/UTF-8
 //   → data/railway.json が生成される
 //
-// 出典: 国土数値情報（鉄道データ）（国土交通省）を加工して作成（CC BY 4.0）
+// 出典: 国土数値情報（鉄道データ）2024年版（国土交通省）を加工して作成（CC BY 4.0）
 
 import fs from "node:fs";
 import path from "node:path";
@@ -305,7 +305,7 @@ for (const [stationName, operator, lineA, nbNamesA, lineB, nbNamesB] of THROUGH_
 }
 
 const output = {
-  source: "国土数値情報（鉄道データ）（国土交通省）を加工して作成",
+  source: "国土数値情報（鉄道データ）2024年版（国土交通省）を加工して作成",
   license: "CC BY 4.0",
   stations,
   edges,
