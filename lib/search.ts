@@ -1,24 +1,54 @@
-export type Edge = {
-  from: string;
-  to: string;
-  line: string;
-  time: number;
-};
+// 駅間（どちらの向きにも通れる）。time は所要時間（分）、via は通過する駅（from から to への順）
+export type Edge = { from: string; to: string; line: string; time: number; via?: string[] };
+
+/**
+ * 直通運転: 路線 A から路線 B に変わっても、乗り換えずに行ける組み合わせ（逆向きも同じ）。
+ * 直通する向きは決まっているので、「どの隣の駅から来て、どの隣の駅へ行くか」も書く
+ */
+export type Through = [
+  station: string,
+  lineA: string,
+  neighborsA: string[],
+  lineB: string,
+  neighborsB: string[],
+];
+
+/** 同じ路線名でも、列車がつながっていなくて乗り換えが必要な組み合わせ（枝分かれや、運転が分かれている駅） */
+export type Split = [station: string, line: string, neighborsA: string[], neighborsB: string[]];
+
+/** 歩いて乗り換えられる、名前の違う近くの駅 */
+export type Walk = [stationA: string, stationB: string, minutes: number];
+
+export type Network = { edges: Edge[]; throughs?: Through[]; splits?: Split[]; walks?: Walk[] };
 
 // 乗り換え 1 回ごとに足す時間（分）の初期値
 export const TRANSFER_MINUTES = 5;
 
 /**
- * 直通運転: 駅 station で、路線 lineA（fromA の駅から来た）→ 路線 lineB（toB の駅へ行く）と
- * 乗り継ぐときは乗り換え時間を足さない。逆向きも同様。隣の駅の配列が空なら、どの駅でもよい。
- * [駅ID, 路線A, 路線A側の隣の駅ID[], 路線B, 路線B側の隣の駅ID[]]
+ * 経路の 1 歩: line に乗って（null なら歩いて）station に着いた。minutes に乗り換え時間は含まない。
+ * transfer は、この列車に乗る前に乗り換え（折り返しを含む）をしたかどうか
  */
-export type Through = [string, string, string[], string, string[]];
+export type RouteStep = { station: string; line: string | null; minutes: number; transfer: boolean };
 
-// prev: 1 つ前の駅（直通の向きを判定するために使う）
-type State = { station: string; line: string | null; prev: string | null; time: number };
+// 行ける駅ごとの所要時間（分）・乗り換え回数と、出発駅からの経路（出発駅自身は steps が空）
+export type Reached = { time: number; transfers: number; steps: RouteStep[] };
 
-// time が小さい順に取り出せる優先度付きキュー（二分ヒープ）
+type State = {
+  station: string;
+  line: string | null; // 乗ってきた路線（出発駅と、歩いて着いた駅では null）
+  prev: string | null; // その列車で 1 つ前に通った駅（直通の向きと、折り返しの判定に使う）
+  boarded: boolean; // もう列車に乗ったか（最初に乗る列車には、乗り換え時間がかからない）
+  time: number;
+  transfers: number;
+  parent: State | null;
+  step: RouteStep | null; // parent からここへ来た 1 歩
+};
+
+// 所要時間が短い順。同じなら乗り換えが少ない順
+const isBefore = (a: State, b: State) =>
+  a.time < b.time || (a.time === b.time && a.transfers < b.transfers);
+
+// 優先順位の高い順に取り出せるキュー（二分ヒープ）
 class MinHeap {
   private items: State[] = [];
 
@@ -32,7 +62,7 @@ class MinHeap {
     let i = a.length - 1;
     while (i > 0) {
       const parent = (i - 1) >> 1;
-      if (a[parent].time <= a[i].time) break;
+      if (!isBefore(a[i], a[parent])) break;
       [a[parent], a[i]] = [a[i], a[parent]];
       i = parent;
     }
@@ -49,8 +79,8 @@ class MinHeap {
         const l = i * 2 + 1;
         const r = l + 1;
         let min = i;
-        if (l < a.length && a[l].time < a[min].time) min = l;
-        if (r < a.length && a[r].time < a[min].time) min = r;
+        if (l < a.length && isBefore(a[l], a[min])) min = l;
+        if (r < a.length && isBefore(a[r], a[min])) min = r;
         if (min === i) break;
         [a[min], a[i]] = [a[i], a[min]];
         i = min;
@@ -61,123 +91,113 @@ class MinHeap {
 }
 
 /**
- * 経路の 1 区間: line に乗って station に着いた。
- * transfer は、この区間に乗る前に乗り換え（折り返しを含む）をしたかどうか
- */
-export type RouteStep = { station: string; line: string; transfer: boolean };
-
-// 行ける駅ごとの所要時間（分）と、出発駅からの経路（出発駅自身は steps が空）
-export type Reached = { time: number; steps: RouteStep[] };
-
-/**
- * 出発駅から maxTime 分以内に行ける駅と、その所要時間（分）を返す。
- * 路線が変わるとき（直通運転を除く）と、来た駅へ折り返すときは transferMinutes を足す。
- */
-export function getReachableStations(
-  edges: Edge[],
-  start: string,
-  maxTime: number,
-  throughs: Through[] = [],
-  transferMinutes = TRANSFER_MINUTES
-): Record<string, number> {
-  const result: Record<string, number> = {};
-  const routes = getReachableRoutes(edges, start, maxTime, throughs, transferMinutes);
-  for (const [id, r] of Object.entries(routes)) {
-    result[id] = r.time;
-  }
-  return result;
-}
-
-/**
- * getReachableStations と同じ探索をして、所要時間に加えて最短の経路も返す
+ * 出発駅から maxTime 分以内に行ける駅と、その所要時間・経路を返す（ダイクストラ法）。
+ * 路線が変わるとき（直通運転を除く）・列車が分かれている駅を越えるとき・来た駅へ折り返すときに、
+ * transferMinutes を足す。駅だけでなく「どの路線で、どの駅から来たか」も区別して最短時間を求める
  */
 export function getReachableRoutes(
-  edges: Edge[],
+  { edges, throughs = [], splits = [], walks = [] }: Network,
   start: string,
   maxTime: number,
-  throughs: Through[] = [],
-  transferMinutes = TRANSFER_MINUTES
+  transferMinutes = TRANSFER_MINUTES,
 ): Record<string, Reached> {
-  // "駅|乗ってきた路線|乗る路線" -> 直通になる「来た駅」「行く駅」の条件
-  const throughRules: Record<string, { from: string[]; to: string[] }[]> = {};
-  for (const [station, lineA, nbA, lineB, nbB] of throughs) {
-    (throughRules[`${station}|${lineA}|${lineB}`] ??= []).push({ from: nbA, to: nbB });
-    (throughRules[`${station}|${lineB}|${lineA}`] ??= []).push({ from: nbB, to: nbA });
+  const links: Record<string, { to: string; line: string; time: number }[]> = {};
+  for (const { from, to, line, time } of edges) {
+    (links[from] ??= []).push({ to, line, time });
+    (links[to] ??= []).push({ to: from, line, time });
   }
-  const isThrough = (current: State, nextLine: string, nextStation: string) =>
-    (throughRules[`${current.station}|${current.line}|${nextLine}`] ?? []).some(
-      (rule) =>
-        (rule.from.length === 0 || (current.prev !== null && rule.from.includes(current.prev))) &&
-        (rule.to.length === 0 || rule.to.includes(nextStation))
-    );
-
-  // グラフ作成（無向）
-  const graph: Record<string, { to: string; line: string; time: number }[]> = {};
-  for (const e of edges) {
-    (graph[e.from] ??= []).push({ to: e.to, line: e.line, time: e.time });
-    (graph[e.to] ??= []).push({ to: e.from, line: e.line, time: e.time });
+  const walkLinks: Record<string, { to: string; minutes: number }[]> = {};
+  for (const [a, b, minutes] of walks) {
+    (walkLinks[a] ??= []).push({ to: b, minutes });
+    (walkLinks[b] ??= []).push({ to: a, minutes });
   }
 
-  // 「どの駅に、どの路線で、どの駅から来たか」ごとに最短時間を記録する（ダイクストラ法）
-  const best: Record<string, number> = {};
-  // 経路を復元するため、状態ごとに「1 つ前の状態」と「乗り換えたか」を記録する
-  const parent: Record<string, { key: string; transfer: boolean }> = {};
-  const stateKey = (s: State) => `${s.station}|${s.line ?? ""}|${s.prev ?? ""}`;
+  // 駅での乗り継ぎ「駅|乗ってきた路線|来た駅|次の路線|次の駅」のうち、直通するもの・分かれているもの
+  const throughKeys = connectionKeys(throughs);
+  const splitKeys = connectionKeys(splits.map(([s, line, a, b]) => [s, line, a, line, b]));
+  const staysOnTrain = (current: State, line: string, to: string) => {
+    if (to === current.prev) return false; // 折り返しは、降りて反対向きの列車に乗り直す
+    const key = connectionKey(current.station, current.line, current.prev, line, to);
+    return current.line === line ? !splitKeys.has(key) : throughKeys.has(key);
+  };
+
+  const best: Record<string, State> = {};
   const queue = new MinHeap();
-  const first: State = { station: start, line: null, prev: null, time: 0 };
-  queue.push(first);
-  best[stateKey(first)] = 0;
+  const visit = (state: State) => {
+    if (state.time > maxTime) return;
+    const key = stateKey(state);
+    if (best[key] && !isBefore(state, best[key])) return;
+    best[key] = state;
+    queue.push(state);
+  };
+  const move = (current: State, step: RouteStep) =>
+    visit({
+      station: step.station,
+      line: step.line,
+      prev: step.line === null ? null : current.station,
+      boarded: current.boarded || step.line !== null,
+      // 0.1 分単位の足し算で出る誤差（10.299999… など）を取り除く
+      time: Math.round((current.time + step.minutes + (step.transfer ? transferMinutes : 0)) * 10) / 10,
+      transfers: current.transfers + (step.transfer ? 1 : 0),
+      parent: current,
+      step,
+    });
 
-  // 駅ごとの最短時間と、そのときの状態
-  const reached: Record<string, { time: number; key: string; state: State }> = {};
-  const states: Record<string, State> = { [stateKey(first)]: first };
-
+  const goals: Record<string, State> = {}; // 駅ごとの、一番早く着いた状態
+  visit({
+    station: start,
+    line: null,
+    prev: null,
+    boarded: false,
+    time: 0,
+    transfers: 0,
+    parent: null,
+    step: null,
+  });
   while (queue.size > 0) {
     const current = queue.pop();
-    const currentKey = stateKey(current);
-    if (current.time > best[currentKey]) continue;
+    if (best[stateKey(current)] !== current) continue; // もっと早い行き方が見つかっている
+    goals[current.station] ??= current;
 
-    if (reached[current.station] === undefined || reached[current.station].time > current.time) {
-      reached[current.station] = { time: current.time, key: currentKey, state: current };
+    for (const { to, line, time } of links[current.station] ?? []) {
+      const transfer = current.boarded && !staysOnTrain(current, line, to);
+      move(current, { station: to, line, minutes: time, transfer });
     }
+    const walkedHere = current.step !== null && current.step.line === null;
+    if (walkedHere) continue; // 続けては歩かない
+    for (const { to, minutes } of walkLinks[current.station] ?? []) {
+      // 使える列車がない駅（絞り込みで外した路線の駅など）へは歩かない
+      if (links[to]) move(current, { station: to, line: null, minutes, transfer: false });
+    }
+  }
 
-    for (const next of graph[current.station] ?? []) {
-      // 来た駅へ折り返すときは、いったん降りて反対方向に乗り直すので乗り換えとして扱う
-      // （直通運転で路線名が変わった直後に折り返して、乗り換え時間を省けてしまうのを防ぐ）
-      const isTurnBack = current.prev !== null && next.to === current.prev;
-      const isTransfer =
-        current.line !== null &&
-        (isTurnBack ||
-          (current.line !== next.line && !isThrough(current, next.line, next.to)));
-      const transfer = isTransfer ? transferMinutes : 0;
-      const nextState: State = {
-        station: next.to,
-        line: next.line,
-        prev: current.station,
-        time: current.time + transfer + next.time,
-      };
-      if (nextState.time > maxTime) continue;
+  return Object.fromEntries(
+    Object.entries(goals).map(([id, s]) => [
+      id,
+      { time: s.time, transfers: s.transfers, steps: stepsTo(s) },
+    ]),
+  );
+}
 
-      const key = stateKey(nextState);
-      if (best[key] === undefined || best[key] > nextState.time) {
-        best[key] = nextState.time;
-        parent[key] = { key: currentKey, transfer: isTransfer };
-        states[key] = nextState;
-        queue.push(nextState);
+const stateKey = (s: State) => `${s.station}|${s.line ?? ""}|${s.prev ?? ""}|${s.boarded}`;
+
+const connectionKey = (...parts: (string | null)[]) => parts.join("|");
+
+function connectionKeys(connections: Through[]): Set<string> {
+  const keys = new Set<string>();
+  for (const [station, lineA, neighborsA, lineB, neighborsB] of connections) {
+    for (const a of neighborsA) {
+      for (const b of neighborsB) {
+        keys.add(connectionKey(station, lineA, a, lineB, b));
+        keys.add(connectionKey(station, lineB, b, lineA, a));
       }
     }
   }
+  return keys;
+}
 
-  const result: Record<string, Reached> = {};
-  for (const [id, r] of Object.entries(reached)) {
-    const steps: RouteStep[] = [];
-    let key = r.key;
-    while (parent[key]) {
-      const st = states[key];
-      steps.push({ station: st.station, line: st.line!, transfer: parent[key].transfer });
-      key = parent[key].key;
-    }
-    result[id] = { time: r.time, steps: steps.reverse() };
-  }
-  return result;
+function stepsTo(state: State): RouteStep[] {
+  const steps: RouteStep[] = [];
+  for (let s: State | null = state; s?.step; s = s.parent) steps.push(s.step);
+  return steps.reverse();
 }

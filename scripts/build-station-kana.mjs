@@ -10,6 +10,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { distanceKm } from "./railway/distance.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const RAILWAY = path.join(ROOT, "data/railway.json");
@@ -20,8 +21,6 @@ const MAX_DISTANCE_KM = 15;
 
 // Wikidata に読み仮名が登録されていない駅（駅名 → よみ）
 const MANUAL_KANA = {
-  十国峠山麓: "じっこくとうげさんろく",
-  十国峠山頂: "じっこくとうげさんちょう",
   京成幕張本郷: "けいせいまくはりほんごう",
   御岳山: "みたけさん",
   滝本: "たきもと",
@@ -45,8 +44,6 @@ const MANUAL_KANA = {
   大山寺: "おおやまでら",
   大山ケーブル: "おおやまけーぶる",
   阿夫利神社: "あふりじんじゃ",
-  宮脇: "みやわき",
-  筑波山頂: "つくばさんちょう",
   モノレール浜松町: "ものれーるはままつちょう",
   東尾久三丁目: "ひがしおぐさんちょうめ",
   町屋駅前: "まちやえきまえ",
@@ -55,12 +52,11 @@ const MANUAL_KANA = {
   大塚駅前: "おおつかえきまえ",
   巣鴨新田: "すがもしんでん",
   倉賀野: "くらがの",
-  玉戸: "たまど",
   川角: "かわかど",
-  "ベイサイド･ステーション": "べいさいどすてーしょん",
+  "ベイサイド・ステーション": "べいさいどすてーしょん",
 };
 
-// 一都三県をおおまかに囲む範囲（build-railway-data.mjs と同じ）
+// 一都三県をおおまかに囲む範囲（railway/extract-n02.mjs と同じ）
 const QUERY = `
 SELECT ?name ?kana ?coord WHERE {
   SERVICE wikibase:box {
@@ -92,18 +88,12 @@ const normalizeKana = (s) =>
     .replace(/[\s・]/g, "")
     .replace(/(えき|ていりゅうじょう|ていりゅうしょ)$/, "");
 
-function distanceKm([lat1, lon1], [lat2, lon2]) {
-  const dx = (lon1 - lon2) * 111 * Math.cos((lat1 * Math.PI) / 180);
-  const dy = (lat1 - lat2) * 111;
-  return Math.hypot(dx, dy);
-}
-
 const res = await fetch(
   `https://query.wikidata.org/sparql?query=${encodeURIComponent(QUERY)}`,
   {
     headers: {
       Accept: "application/sparql-results+json",
-      "User-Agent": "train-map-build/0.1",
+      "User-Agent": "station-kana-script/1.0",
     },
   },
 );
@@ -132,6 +122,6 @@ for (const [id, s] of Object.entries(stations)) {
   else missing.push(s.name);
 }
 
-fs.writeFileSync(OUTPUT, JSON.stringify(result, null, 0) + "\n");
+fs.writeFileSync(OUTPUT, JSON.stringify(result) + "\n");
 console.log(`読み仮名: ${Object.keys(result).length} / ${Object.keys(stations).length} 駅`);
 if (missing.length > 0) console.log(`読みが見つからない駅: ${missing.join("、")}`);

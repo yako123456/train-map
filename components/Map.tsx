@@ -1,184 +1,243 @@
 "use client";
 
+import { Fragment, memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
-  MapContainer,
-  TileLayer,
   CircleMarker,
+  MapContainer,
+  Pane,
   Polyline,
   Popup,
+  TileLayer,
   Tooltip,
   useMap,
 } from "react-leaflet";
-import { useEffect } from "react";
 import L from "leaflet";
+import { segmentColor, STATION_KINDS } from "../lib/colors";
+import { network, stations } from "../lib/railway";
+import { stationsAlong, type RouteSegment } from "../lib/route";
 import type { StationMarker } from "../lib/stations";
 
-// 駅の種類ごとの点の色（JR: 緑 / JR以外: 青 / 両方: 赤）。凡例（app/page.tsx）と同じ色にする
-const KIND_COLORS = {
-  jr: "#16a34a",
-  other: "#2563eb",
-  both: "#dc2626",
-} as const;
+const MARGIN = 40; // 地図の端から空ける幅（px）
+const MIN_VISIBLE = 120; // パネルが大きくても、地図に残す幅・高さ（px）
 
-// 経路の区間ごとの線の色（実際の路線カラーではなく、区間を見分けるための色）
-export const ROUTE_COLORS = ["#f59e0b", "#7c3aed", "#0891b2", "#db2777", "#65a30d"];
+// 検索パネルに隠れない範囲に地図を合わせるための余白
+function visibleArea(map: L.Map): L.FitBoundsOptions {
+  const container = map.getContainer().getBoundingClientRect();
+  const panel = document.querySelector("[data-search-panel]")?.getBoundingClientRect();
+  let top = MARGIN;
+  let right = MARGIN;
+  if (panel && panel.left > container.left + container.width / 2) {
+    right += container.right - panel.left; // PC: パネルは右にある
+  } else if (panel) {
+    top += panel.bottom - container.top; // スマホ: パネルは上にある
+  }
+  return {
+    paddingTopLeft: [MARGIN, Math.min(top, container.height - MARGIN - MIN_VISIBLE)],
+    paddingBottomRight: [Math.min(right, container.width - MARGIN - MIN_VISIBLE), MARGIN],
+  };
+}
 
-// 地図に引く経路の 1 区間（駅の座標の並び）
-export type RouteLine = { positions: [number, number][]; color: string };
-
-// 検索結果が変わったら、地図の表示範囲を合わせる（地図自体は作り直さない）
-function FitView({
-  position,
-  stationMarkers,
-}: {
-  position: [number, number] | null;
-  stationMarkers: StationMarker[];
-}) {
+// 検索したら、出発駅と行ける駅がすべて見えるように合わせる（地図自体は作り直さない）
+function FitResult({ startId, markers }: { startId: string | null; markers: StationMarker[] }) {
   const map = useMap();
 
   useEffect(() => {
-    const points = position ? [position, ...stationMarkers.map((m) => m.position)] : [];
-    if (points.length > 1) {
-      // 駅が複数あるときは、全部が入るように範囲を合わせる
-      map.fitBounds(L.latLngBounds(points).pad(0.1));
-    } else if (position) {
-      map.setView(position, 13);
-    }
-  }, [map, position, stationMarkers]);
+    if (startId === null) return;
+    const points = [stations[startId].position, ...markers.map((m) => m.position)];
+    map.fitBounds(L.latLngBounds(points), { ...visibleArea(map), maxZoom: 14 });
+  }, [map, startId, markers]);
 
   return null;
 }
 
-// 経路を選んだとき、経路全体が見えるように地図を合わせる（検索パネルに隠れる部分は避ける）
-function FitRoute({ route }: { route: RouteLine[] }) {
+// 駅を選んだら、そこまでの経路が見えるように合わせる
+function FitRoute({ positions }: { positions: [number, number][] }) {
   const map = useMap();
 
   useEffect(() => {
-    const points = route.flatMap((r) => r.positions);
-    if (points.length < 2) return;
-
-    const container = map.getContainer().getBoundingClientRect();
-    const panel = document.querySelector("[data-search-panel]")?.getBoundingClientRect();
-    const margin = 40;
-    let topLeft: [number, number] = [margin, margin];
-    let bottomRight: [number, number] = [margin, margin];
-    if (panel) {
-      // パネルが右側にある（PC）なら右を、上側にある（スマホ）なら上を空ける
-      if (panel.left > container.left + container.width / 2) {
-        bottomRight = [container.right - panel.left + margin, margin];
-      } else {
-        topLeft = [margin, panel.bottom - container.top + margin];
-      }
-    }
-    map.flyToBounds(L.latLngBounds(points), {
-      paddingTopLeft: topLeft,
-      paddingBottomRight: bottomRight,
+    if (positions.length === 0) return;
+    map.flyToBounds(L.latLngBounds(positions), {
+      ...visibleArea(map),
       maxZoom: 15,
       duration: 0.5,
+      animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     });
-  }, [map, route]);
+  }, [map, positions]);
 
   return null;
 }
 
-export default function Map({
-  position,
-  startName,
-  stationMarkers,
+// 行ける駅の点。数が多いので、駅を選んだだけでは描き直さないように memo にする
+const StationDots = memo(function StationDots({
+  markers,
+  faded,
+  onClick,
+}: {
+  markers: StationMarker[];
+  faded: boolean; // 経路を表示している間は、駅を薄くして経路を目立たせる
+  onClick: (id: string) => void;
+}) {
+  return markers.map(({ id, position, kind }) => (
+    <CircleMarker
+      key={id}
+      center={position}
+      radius={6}
+      pathOptions={{
+        color: "white",
+        weight: 1.5,
+        fillColor: STATION_KINDS[kind].color,
+        fillOpacity: faded ? 0.35 : 0.9,
+        opacity: faded ? 0.5 : 1,
+      }}
+      eventHandlers={{ click: () => onClick(id) }}
+    />
+  ));
+});
+
+function TrainMap({
+  startId,
+  markers,
   selectedId,
   onSelect,
   route,
-  transferPoints,
 }: {
-  position: [number, number] | null;
-  startName: string | null;
-  stationMarkers: StationMarker[];
+  startId: string | null;
+  markers: StationMarker[];
   selectedId: string | null;
   onSelect: (id: string) => void;
-  route: RouteLine[];
-  transferPoints: [number, number][];
+  route: RouteSegment[]; // 選んだ駅までの経路
 }) {
-  const hasRoute = route.length > 0;
+  // 駅が多くても軽く描けるように Canvas を使う。指でも押しやすいように、点より少し広く反応させる
+  const [renderer] = useState(() => L.canvas({ tolerance: 5 }));
+
+  // 地図で駅を押したら、その駅の名前と時間を吹き出しで出す（選択をやめたら消す）
+  const [popupId, setPopupId] = useState<string | null>(null);
+  const selected = markers.find((m) => m.id === selectedId);
+  const popup = popupId === selectedId ? selected : undefined;
+  const handleDotClick = useCallback(
+    (id: string) => {
+      onSelect(id);
+      setPopupId(id);
+    },
+    [onSelect],
+  );
+
+  const routeLines = useMemo(
+    () =>
+      route.map((segment, i) => ({
+        positions: stationsAlong(segment, network.edges).map((id) => stations[id].position),
+        color: segmentColor(segment.line, i),
+        walk: segment.line === null,
+      })),
+    [route],
+  );
+  const routePositions = useMemo(() => routeLines.flatMap((l) => l.positions), [routeLines]);
+  const changePoints = route
+    .slice(1)
+    .filter((segment) => !segment.through)
+    .map((segment) => stations[segment.from].position);
 
   return (
-    <div className="h-full w-full">
-      {/* 駅が多くても軽く描けるように Canvas で描画する */}
-      <MapContainer center={[35.6895, 139.6917]} zoom={10} preferCanvas className="h-full w-full">
-        <TileLayer
-          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-        />
+    <MapContainer
+      center={[35.6895, 139.6917]}
+      zoom={10}
+      renderer={renderer}
+      className="h-full w-full"
+    >
+      <TileLayer
+        url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+      />
 
-        <FitView position={position} stationMarkers={stationMarkers} />
-        <FitRoute route={route} />
+      <FitResult startId={startId} markers={markers} />
+      <FitRoute positions={routePositions} />
 
-        {stationMarkers.map((marker) => {
-          const selected = marker.id === selectedId;
-          return (
+      <StationDots markers={markers} faded={selected !== undefined} onClick={handleDotClick} />
+      {popup && (
+        <Popup
+          key={popup.id}
+          position={popup.position}
+          offset={[0, -4]}
+          eventHandlers={{
+            remove: () => setPopupId((current) => (current === popup.id ? null : current)),
+          }}
+        >
+          {popup.name}
+          <br />約{popup.time}分{popup.transfers > 0 && `・乗り換え${popup.transfers}回`}
+        </Popup>
+      )}
+
+      {/* 駅の点・経路の線・経路上の印の順に重ねる。
+          経路は選び直すたびに作り直し（key）、線の重なり順がくずれないようにする */}
+      <Pane name="route" style={{ zIndex: 410 }}>
+        <Fragment key={selectedId}>
+          {/* 白い縁取りの上に、区間ごとの色で線を引く（徒歩は点線） */}
+          {routeLines.map(({ positions }, i) => (
+            <Polyline
+              key={`outline-${i}`}
+              positions={positions}
+              pathOptions={{ color: "white", weight: 9, opacity: 0.9 }}
+              interactive={false}
+            />
+          ))}
+          {routeLines.map(({ positions, color, walk }, i) => (
+            <Polyline
+              key={`line-${i}`}
+              positions={positions}
+              pathOptions={{ color, weight: 5, opacity: 1, dashArray: walk ? "1 8" : undefined }}
+              interactive={false}
+            />
+          ))}
+        </Fragment>
+      </Pane>
+      <Pane name="route-points" style={{ zIndex: 420 }}>
+        <Fragment key={selectedId}>
+          {changePoints.map((position, i) => (
             <CircleMarker
-              key={marker.id}
-              center={marker.position}
-              radius={selected ? 9 : 6}
+              key={i}
+              center={position}
+              radius={5}
+              pathOptions={{ color: "black", weight: 2, fillColor: "white", fillOpacity: 1 }}
+              interactive={false}
+            />
+          ))}
+          {selected && (
+            <CircleMarker
+              center={selected.position}
+              radius={9}
               pathOptions={{
-                color: selected ? "black" : "white",
-                weight: selected ? 2.5 : 1.5,
-                fillColor: KIND_COLORS[marker.kind],
-                // 経路を表示している間は、ほかの駅を薄くして経路を目立たせる
-                fillOpacity: hasRoute && !selected ? 0.35 : 0.9,
-                opacity: hasRoute && !selected ? 0.5 : 1,
+                color: "black",
+                weight: 2.5,
+                fillColor: STATION_KINDS[selected.kind].color,
+                fillOpacity: 1,
               }}
-              eventHandlers={{ click: () => onSelect(marker.id) }}
-            >
-              <Popup>
-                {marker.name}
-                <br />
-                約{marker.time}分
-                {marker.transfers > 0 && `・乗り換え${marker.transfers}回`}
-              </Popup>
-            </CircleMarker>
-          );
-        })}
-
-        {/* 経路: 白い縁取りの上に区間ごとの色で線を引く */}
-        {route.map((r, i) => (
-          <Polyline
-            key={`outline-${i}`}
-            positions={r.positions}
-            pathOptions={{ color: "white", weight: 9, opacity: 0.9 }}
-            interactive={false}
-          />
-        ))}
-        {route.map((r, i) => (
-          <Polyline
-            key={`line-${i}`}
-            positions={r.positions}
-            pathOptions={{ color: r.color, weight: 5, opacity: 1 }}
-            interactive={false}
-          />
-        ))}
-        {transferPoints.map((p, i) => (
+              interactive={false}
+            />
+          )}
+        </Fragment>
+        {/* 出発駅は黒い点で示す（行ける駅の一覧には含めない） */}
+        {startId !== null && (
           <CircleMarker
-            key={`transfer-${i}`}
-            center={p}
-            radius={5}
-            pathOptions={{ color: "black", weight: 2, fillColor: "white", fillOpacity: 1 }}
-            interactive={false}
-          />
-        ))}
-
-        {/* 出発駅は黒い点で示す（到達可能駅の一覧には含めない） */}
-        {position && (
-          <CircleMarker
-            center={position}
+            center={stations[startId].position}
             radius={8}
             pathOptions={{ color: "white", weight: 2, fillColor: "black", fillOpacity: 1 }}
+            interactive={false}
           >
-            <Tooltip permanent direction="left" offset={[-8, 0]}>
-              出発：{startName}
+            <Tooltip
+              key={startId}
+              pane="tooltipPane"
+              permanent
+              direction="left"
+              offset={[-8, 0]}
+            >
+              出発：{stations[startId].name}
             </Tooltip>
           </CircleMarker>
         )}
-      </MapContainer>
-    </div>
+      </Pane>
+    </MapContainer>
   );
 }
+
+// 駅名の入力中など、地図に関係ない変化では描き直さない
+export default memo(TrainMap);
