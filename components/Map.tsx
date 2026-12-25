@@ -37,6 +37,9 @@ function visibleArea(map: L.Map): L.FitBoundsOptions {
   };
 }
 
+// OS で「動きを減らす」設定にしている人には、地図をアニメーションなしで動かす
+const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 // 検索したら、出発駅と行ける駅がすべて見えるように合わせる（地図自体は作り直さない）
 function FitResult({ startId, markers }: { startId: string | null; markers: StationMarker[] }) {
   const map = useMap();
@@ -44,7 +47,11 @@ function FitResult({ startId, markers }: { startId: string | null; markers: Stat
   useEffect(() => {
     if (startId === null) return;
     const points = [stations[startId].position, ...markers.map((m) => m.position)];
-    map.fitBounds(L.latLngBounds(points), { ...visibleArea(map), maxZoom: 14 });
+    map.fitBounds(L.latLngBounds(points), {
+      ...visibleArea(map),
+      maxZoom: 14,
+      animate: prefersReducedMotion() ? false : undefined, // undefined は Leaflet の初期設定
+    });
   }, [map, startId, markers]);
 
   return null;
@@ -60,7 +67,7 @@ function FitRoute({ positions }: { positions: [number, number][] }) {
       ...visibleArea(map),
       maxZoom: 15,
       duration: 0.5,
-      animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      animate: !prefersReducedMotion(),
     });
   }, [map, positions]);
 
