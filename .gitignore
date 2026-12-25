@@ -48,3 +48,8 @@ next-env.d.ts
 /playwright-report/
 /blob-report/
 /playwright/.cache/
+
+# Claude Code（個人用の設定と、作業ツリーのコピー）
+/.claude/worktrees/
+/.claude/settings.local.json
+/CLAUDE.local.md

@@ -1,62 +1,31 @@
 @AGENTS.md
 
+# Train Map
+
+出発駅と時間を入力すると、首都圏で電車を使って行ける駅を地図に出す Web アプリ。サーバー処理のない静的サイトとして GitHub Pages で公開しているポートフォリオ（リポジトリも公開）。
+
 ## コマンド
-- `npm run dev` … 開発サーバー（http://localhost:3000、`--webpack` 付き）
-- `npm test` … 単体テスト（`node --test` で .ts を直接実行。Node.js 22.18 以上が必要）
-- `npm run test:e2e` … 画面の E2E テスト（Playwright。`e2e/*.spec.ts`。ビルドしてポート 3100 で起動してから実行する）
-- `npm run lint` / `npm run build`
-- `node scripts/build-railway-data.mjs <N02の展開先>/UTF-8` … `data/railway.json` を作り直す
-- `node scripts/build-station-kana.mjs` … Wikidata から駅の読み仮名を取り直して `data/station-kana.json` を作る（`railway.json` を作り直したら続けて実行する）
+
+- `npm run dev` … 開発サーバー（http://localhost:3000）
+- `npm run lint` / `npm run typecheck` / `npm test` … コードやデータを変えたら 3 つとも実行する
+- `npm run test:e2e` … 画面の E2E テスト。公開するものと同じ静的ファイル（`out/`）をビルドして操作するので、画面や設定を変えたら実行する
+- `node scripts/build-railway-data.mjs` … `data/railway.json` を作り直す（`scripts/railway/rules.mjs` を変えたら必ず実行する。忘れると `npm test` が失敗する）
+- `node scripts/build-station-kana.mjs` … 駅の読み仮名を Wikidata から取り直す（駅が増減したときだけ）
 
 ## 構成
-- `app/page.tsx` … 画面の本体（入力・検索・一覧）。地図は `components/Map.tsx`（Leaflet、`ssr: false` で読み込む）
-- `lib/search.ts` … 経路探索（「駅・乗ってきた路線・来た駅」を状態にしたダイクストラ法）。`getReachableRoutes` は所要時間と経路を返す
-- `lib/route.ts` … 経路を路線ごとの区間にまとめる・乗り換え回数
-- `lib/stations.ts` … 駅名の正規化・同名駅の候補・入力候補（漢字と読み仮名で検索）など
-- `lib/lines.ts` … 路線の絞り込み（JR のみ・地下鉄を除くなど）。`lib/geo.ts` … 距離と最寄り駅
-- `data/railway.json` / `data/station-kana.json` … 生成物。手で編集せず、スクリプトで作り直す（Wikidata に読みがない駅は `build-station-kana.mjs` の `MANUAL_KANA` で補う）
+
+- `app/page.tsx` … 画面の本体（検索条件と結果の状態）。部品は `components/`（`StationInput` 駅名の入力と候補、`ResultList` 一覧と経路、`Map` Leaflet の地図）
+- `lib/` … 画面によらない処理。`search.ts` の経路探索（「駅・乗ってきた路線・来た駅」を状態にしたダイクストラ法）が中心。`railway.ts` が `data/` に型を付けて読み込む
+- `data/` … 生成物なので手で編集しない
+  - 国土数値情報 N02 →（`scripts/railway/extract-n02.mjs`）→ `n02-network.json` →（`rules.mjs` のルールを `build-network.mjs` で当てはめる）→ `railway.json`
+- `docs/ROADMAP.md` … 今後の案と、**一度作って取り込まなかった機能**。機能を提案したり足したりする前に読む
+- `docs/ODPT.md` … ODPT（公共交通オープンデータセンター）の利用ルール。今は使っていない。**ODPT に関わる作業をする前に必ず読んで守る**
 
 ## 注意点
-- テストファイルの import は `./search.ts` のように拡張子付きで書く（アプリ側は拡張子なし）
-- `main` への push で GitHub Actions が lint → test → E2E → build → Pages へデプロイする（プルリクエストではデプロイ以外を実行）。Pages 用ビルドは `GITHUB_PAGES=true` のときだけ静的書き出し＋`basePath: /train-map` になる
-- 所要時間は線路距離からの推定（時刻表ではない）。仕組みを変えたら README の説明も直す
 
-## ODPT（公共交通オープンデータセンター）利用ルール
-
-現時点では ODPT のデータは使っていない（鉄道データは国土数値情報 N02（CC BY 4.0）を加工したもの）。今後 ODPT の API（https://developer.odpt.org/ ）を使う場合は、以下を必ず守ること。ポートフォリオとして一般公開する前提。
-
-- GitHub Pages は静的ホスティングでサーバー処理を置けないため、ODPT を使うときはトークンを隠す中継 API（サーバーレス関数など）を別に用意する。
-- 免責文のお問い合わせ先には個人のメールアドレスを使わず、公開用のアドレスを用意する。
-
-### 使ってよいデータ
-- 使うのは CC0 / CC BY 4.0 / ODC BY 1.0 / ODbL 1.0 と「公共交通オープンデータ基本ライセンス」のデータだけ
-- 「公共交通オープンデータチャレンジ限定ライセンス」のデータ（JR東日本など）は使わない（チャレンジ応募専用で、2027-03-12 に許諾が終わる）。使う場合は事前に私に確認すること
-- データのライセンスは https://ckan.odpt.org/dataset で確認する
-- CC BY 系のデータを使う場合はクレジットを表示する
-
-### アクセストークン
-- トークン（acl:consumerKey）をフロントエンドのコードに書かない。API はサーバー側またはサーバーレス関数から呼ぶ
-- トークンは環境変数（.env）で管理し、.env は .gitignore に入れる。コミットやログにトークンを残さない
-
-### 再配布の禁止
-- API から取ったデータ（元データや元データを復元できる加工データ）を、リポジトリにコミットしたり、ダウンロードできる形で置いたりしない
-- 中継 API は元データをそのまま返さず、画面に必要な項目だけに絞って返す
-
-### 画面に表示するもの（開発者ガイドライン）
-- 動的データ（列車位置・運行情報・バス位置など）
-  - レスポンスの dc:date（データ生成時刻）を画面に表示する
-  - odpt:frequency の間隔で自動更新する
-  - dct:valid の有効期限を過ぎたデータは表示しない
-- 静的データ（時刻表・駅情報など）
-  - 取得日時を、見つけやすい画面に表示する
-  - 定期的に取り直す（データ更新の通知から 1 週間以内に反映する）
-- フッターか About ページに次の文を入れる:
-
-  > 本アプリケーションが利用する公共交通データは、公共交通オープンデータセンターにおいて提供されるものです。公共交通事業者により提供されたデータを元にしていますが、必ずしも正確・完全なものとは限りません。本アプリケーションの表示内容について、公共交通事業者への直接の問合せは行わないでください。本アプリケーションに関するお問い合わせは、以下のメールアドレスにお願いします。[開発者のメールアドレス]
-
-### その他
-- 事業者のロゴ画像や路線カラーは加工しない（ロゴは縦横同じ比率での拡大・縮小のみ）
-- 機械翻訳したテキストを表示する場合は、機械翻訳であることを明記する
-- 公式アプリや事業者の承認があるように見える表現はしない
-- データの意味を変えるような加工をしない
-- API にアクセスしすぎない（キャッシュを使い、必要以上に呼ばない）
+- **`main` に push すると、GitHub Actions のチェックの後にそのまま公開される。** 変更はブランチとプルリクエストで確かめてから入れる
+- リポジトリも公開しているので、アクセストークン・`.env`・個人のメールアドレスなどをコミットしない
+- 路線名・停車駅・直通運転・所要時間の誤りは `rules.mjs` で直す。実際の列車を時刻表などで確かめ、確認した日付をコメントに書く。所要時間は `calibration.test.mjs` で実際の時間と比べている
+- アプリ側の import は拡張子なし、`node --test` で動かすテストは `./search.ts` のように拡張子を付ける。テストから読み込む `lib/` のファイルどうしは型だけを import する（Node は拡張子なしの import を解決できない）
+- `GITHUB_PAGES=true` のビルドだけ、静的書き出しと `basePath: /train-map` が有効になる
+- 所要時間の仕組みや使い方を変えたら `README.md` も、見た目が大きく変わったら `app/opengraph-image.jpg`（1200×630 の画面の画像）も直す

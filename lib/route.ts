@@ -1,45 +1,46 @@
-import type { RouteStep } from "./search";
+import type { Edge, RouteStep } from "./search";
 
-/**
- * 同じ路線に乗り続ける区間。
- * through は、前の区間から直通運転でそのまま乗り継いだ（乗り換えなし）かどうか
- */
+/** 経路のうち、同じ列車に乗り続ける区間（または歩く区間） */
 export type RouteSegment = {
-  line: string;
+  line: string | null; // 歩く区間は null
   from: string;
   to: string;
-  stops: number;
-  through: boolean;
-  // 区間で通る駅ID（from と to を含む）。地図に線を引くのに使う
-  stations: string[];
+  stations: string[]; // 停まる駅（from と to を含む）
+  minutes: number; // 乗っている（歩いている）時間。乗り換え時間は含まない
+  transfer: boolean; // 前の列車から乗り換える
+  through: boolean; // 前の区間から直通運転でそのまま乗っている
 };
 
-// 経路を、路線が変わる・乗り換える駅で区切った区間の一覧にする
+// 経路を、路線が変わる・乗り換える・歩く駅で区切った区間の一覧にする
 export function summarizeRoute(start: string, steps: RouteStep[]): RouteSegment[] {
   const segments: RouteSegment[] = [];
   let from = start;
-  for (const step of steps) {
+  for (const { station, line, minutes, transfer } of steps) {
     const last = segments.at(-1);
-    if (last && !step.transfer && last.line === step.line) {
-      last.to = step.station;
-      last.stops += 1;
-      last.stations.push(step.station);
+    if (last && line !== null && last.line === line && !transfer) {
+      last.to = station;
+      last.stations.push(station);
+      last.minutes = Math.round((last.minutes + minutes) * 10) / 10;
     } else {
-      segments.push({
-        line: step.line,
-        from,
-        to: step.station,
-        stops: 1,
-        through: last !== undefined && !step.transfer,
-        stations: [from, step.station],
-      });
+      const through = last !== undefined && last.line !== null && line !== null && !transfer;
+      segments.push({ line, from, to: station, stations: [from, station], minutes, transfer, through });
     }
-    from = step.station;
+    from = station;
   }
   return segments;
 }
 
-// 乗り換えの回数（直通運転は数えない）
-export function countTransfers(steps: RouteStep[]): number {
-  return steps.filter((s) => s.transfer).length;
+// 区間の線を地図に引くための駅の並び（急行などが通過する駅も入れて、線路に沿わせる）
+export function stationsAlong({ line, stations }: RouteSegment, edges: Edge[]): string[] {
+  return stations.flatMap((to, i) => {
+    if (i === 0) return [to];
+    const from = stations[i - 1];
+    const edge = edges.find(
+      (e) =>
+        e.line === line &&
+        ((e.from === from && e.to === to) || (e.from === to && e.to === from)),
+    );
+    const via = edge?.via ?? [];
+    return [...(edge?.from === from ? via : [...via].reverse()), to];
+  });
 }

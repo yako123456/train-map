@@ -1,77 +1,132 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import { getReachableStations, TRANSFER_MINUTES, type Edge, type Through } from "./search.ts";
+import { getReachableRoutes, TRANSFER_MINUTES, type Edge, type Network } from "./search.ts";
 
 const edge = (from: string, to: string, line: string, time: number): Edge => ({ from, to, line, time });
 
-test("駅間データが空なら出発駅だけを返す", () => {
-  assert.deepEqual(getReachableStations([], "A", 10), { A: 0 });
+// 駅ごとの所要時間だけを見る
+function times(network: Network, start: string, maxTime = 100, transferMinutes?: number) {
+  const routes = getReachableRoutes(network, start, maxTime, transferMinutes);
+  return Object.fromEntries(Object.entries(routes).map(([id, r]) => [id, r.time]));
+}
+
+test("行ける駅がなければ、出発駅だけを返す（データに無い駅から探しても同じ）", () => {
+  const start = { time: 0, transfers: 0, steps: [] };
+  assert.deepEqual(getReachableRoutes({ edges: [] }, "A", 10), { A: start });
+  assert.deepEqual(getReachableRoutes({ edges: [edge("A", "B", "L", 1)] }, "Z", 10), { Z: start });
 });
 
-test("データに無い出発駅でも例外にならず、出発駅だけを返す", () => {
-  assert.deepEqual(getReachableStations([edge("A", "B", "L", 1)], "Z", 10), { Z: 0 });
+test("制限時間までに着ける駅だけを返す（駅間はどちらの向きにも通れる）", () => {
+  const edges = [edge("A", "B", "L", 3), edge("B", "C", "L", 3)];
+  assert.deepEqual(times({ edges }, "C", 5), { C: 0, B: 3 });
+  assert.deepEqual(times({ edges }, "C", 6), { C: 0, B: 3, A: 6 }); // ちょうどは含める
 });
 
-test("制限時間を超える駅は含めない（駅間は双方向）", () => {
-  const result = getReachableStations([edge("A", "B", "L", 3), edge("B", "C", "L", 3)], "C", 5);
-  assert.deepEqual(result, { C: 0, B: 3 });
-});
-
-test("制限時間ちょうどの駅は含める", () => {
-  const result = getReachableStations([edge("A", "B", "L", 5)], "A", 5);
-  assert.equal(result.B, 5);
-});
-
-test("路線が変わると乗り換え時間を足す", () => {
-  const result = getReachableStations([edge("A", "B", "L1", 2), edge("B", "C", "L2", 2)], "A", 100);
-  assert.equal(result.C, 4 + TRANSFER_MINUTES);
-});
-
-test("最短の経路の時間を返す", () => {
-  const edges = [edge("A", "B", "L", 10), edge("A", "C", "L", 1), edge("C", "B", "L", 1)];
-  assert.equal(getReachableStations(edges, "A", 100).B, 2);
-});
-
-test("直通運転は決められた向きだけ乗り換え時間を足さない", () => {
-  const edges = [edge("A", "B", "L1", 2), edge("B", "C", "L2", 2), edge("B", "D", "L2", 2)];
-  const throughs: Through[] = [["B", "L1", ["A"], "L2", ["C"]]];
-  const result = getReachableStations(edges, "A", 100, throughs);
-  assert.equal(result.C, 4); // 直通（A→B→C）
-  // B→D は直通の向きではないので乗り換え。直通で C まで行ってから折り返しても、折り返しは乗り換え扱い
-  assert.equal(result.D, 4 + TRANSFER_MINUTES);
-});
-
-test("直通運転は逆向きにも適用される", () => {
+test("路線が変わるときは、乗り換え時間を足す", () => {
   const edges = [edge("A", "B", "L1", 2), edge("B", "C", "L2", 2)];
-  const throughs: Through[] = [["B", "L1", ["A"], "L2", ["C"]]];
-  assert.equal(getReachableStations(edges, "C", 100, throughs).A, 4);
+  assert.equal(times({ edges }, "A").C, 4 + TRANSFER_MINUTES);
+  assert.equal(times({ edges }, "A", 100, 10).C, 4 + 10);
+  assert.deepEqual(getReachableRoutes({ edges }, "A", 100).C, {
+    time: 4 + TRANSFER_MINUTES,
+    transfers: 1,
+    steps: [
+      { station: "B", line: "L1", minutes: 2, transfer: false },
+      { station: "C", line: "L2", minutes: 2, transfer: true },
+    ],
+  });
 });
 
-test("実データ: 東京駅から10分で神田・有楽町に行け、全駅がデータに存在する", () => {
-  const data = JSON.parse(
-    fs.readFileSync(new URL("../data/railway.json", import.meta.url), "utf8")
-  ) as { stations: Record<string, { name: string }>; edges: Edge[]; throughs: Through[] };
-  const tokyo = Object.keys(data.stations).find((id) => data.stations[id].name === "東京");
-  assert.ok(tokyo, "東京駅がデータにない");
-
-  const near = getReachableStations(data.edges, tokyo, 10, data.throughs);
-  const names = Object.keys(near).map((id) => data.stations[id].name);
-  assert.ok(names.includes("神田"), names.join(","));
-  assert.ok(names.includes("有楽町"), names.join(","));
-
-  const start = performance.now();
-  const far = getReachableStations(data.edges, tokyo, 180, data.throughs);
-  const elapsed = performance.now() - start;
-  for (const [id, time] of Object.entries(far)) {
-    assert.ok(data.stations[id], `駅 ${id} がデータにない`);
-    assert.ok(time >= 0 && time <= 180, `${id} の時間 ${time} が範囲外`);
-  }
-  assert.ok(elapsed < 2000, `計算に ${elapsed.toFixed(0)}ms かかった`);
+test("乗り換えの時間も含めて、一番早い経路を選ぶ", () => {
+  const edges = [
+    edge("A", "B", "L1", 1),
+    edge("B", "D", "L2", 1), // 近いが乗り換えが必要: 1 + 5 + 1 = 7 分
+    edge("A", "C", "L1", 2),
+    edge("C", "D", "L1", 2), // 遠回りでも乗り換えなし: 4 分
+  ];
+  const { time, steps } = getReachableRoutes({ edges }, "A", 100).D;
+  assert.equal(time, 4);
+  assert.deepEqual(steps.map((s) => s.station), ["C", "D"]);
 });
 
-test("乗り換え時間を指定できる", () => {
-  const edges = [edge("A", "B", "L1", 2), edge("B", "C", "L2", 2)];
-  assert.equal(getReachableStations(edges, "A", 100, [], 3).C, 4 + 3);
-  assert.equal(getReachableStations(edges, "A", 100, [], 10).C, 4 + 10);
+test("早く着ける路線が駅ごとに違っても、その先まで正しく比べる", () => {
+  // B には L1 のほうが早く着くが、その先の C へは、遅い L2 に乗り続けるほうが早い
+  const edges = [edge("A", "B", "L1", 3), edge("A", "B", "L2", 4), edge("B", "C", "L2", 2)];
+  assert.deepEqual(times({ edges }, "A"), { A: 0, B: 3, C: 6 });
+});
+
+test("同じ時間なら、乗り換えの少ない経路を選ぶ", () => {
+  const edges = [
+    edge("A", "B", "L1", 1),
+    edge("B", "C", "L2", 1), // 1 + 5 + 1 = 7 分
+    edge("A", "C", "L3", 7), // 乗り換えなしで 7 分
+  ];
+  const { time, transfers } = getReachableRoutes({ edges }, "A", 100).C;
+  assert.deepEqual([time, transfers], [7, 0]);
+});
+
+test("0.1 分単位の足し算で、小数の誤差が出ない", () => {
+  const edges = [edge("A", "B", "L", 0.1), edge("B", "C", "L", 0.2), edge("C", "D", "L", 0.3)];
+  assert.deepEqual(times({ edges }, "A", 0.6), { A: 0, B: 0.1, C: 0.3, D: 0.6 });
+});
+
+test("直通運転は、決められた向きだけ乗り換えにならない（逆向きも同じ）", () => {
+  const network: Network = {
+    edges: [edge("A", "B", "L1", 2), edge("B", "C", "L2", 2), edge("B", "D", "L2", 2)],
+    throughs: [["B", "L1", ["A"], "L2", ["C"]]],
+  };
+  assert.equal(times(network, "A").C, 4);
+  assert.equal(times(network, "C").A, 4);
+  // D へは直通しない。直通で C まで行って戻るのも、折り返しなので乗り換えになる
+  assert.equal(times(network, "A").D, 4 + TRANSFER_MINUTES);
+});
+
+test("同じ路線でも、列車が分かれている駅では乗り換えになる", () => {
+  // B で、A・C 方面と D 方面に枝分かれしている
+  const network: Network = {
+    edges: [edge("A", "B", "L", 2), edge("B", "C", "L", 2), edge("B", "D", "L", 2)],
+    splits: [["B", "L", ["A"], ["D"]]],
+  };
+  assert.equal(times(network, "A").C, 4);
+  assert.equal(times(network, "A").D, 4 + TRANSFER_MINUTES);
+  assert.equal(times(network, "D").A, 4 + TRANSFER_MINUTES);
+});
+
+test("来た駅へ折り返すときは乗り換えになる", () => {
+  // 急行は A→C。B へは、C から各駅停車で 1 駅戻る
+  const edges = [edge("A", "C", "L 急行", 5), edge("A", "B", "L", 20), edge("B", "C", "L", 2)];
+  assert.equal(times({ edges }, "A").B, 5 + TRANSFER_MINUTES + 2);
+  // 直通運転でつながっていても、同じ駅へ戻るなら乗り換えになる
+  const back: Network = {
+    edges: [edge("A", "B", "L1", 9), edge("A", "B", "L2", 1), edge("A", "C", "L1", 1)],
+    throughs: [["B", "L1", ["A"], "L2", ["A"]]],
+  };
+  assert.equal(times(back, "B").C, Math.min(9 + 1, 1 + TRANSFER_MINUTES + 1));
+});
+
+test("歩いて別の駅へ行き、そこから列車に乗れる", () => {
+  const network: Network = {
+    edges: [edge("A", "B", "L1", 2), edge("X", "Y", "L2", 2)],
+    walks: [["B", "X", 3]],
+  };
+  // 列車に乗った後なら、歩いた先で乗るときに乗り換え時間がかかる
+  const { time, transfers, steps } = getReachableRoutes(network, "A", 100).Y;
+  assert.deepEqual([time, transfers], [2 + 3 + TRANSFER_MINUTES + 2, 1]);
+  assert.deepEqual(steps, [
+    { station: "B", line: "L1", minutes: 2, transfer: false },
+    { station: "X", line: null, minutes: 3, transfer: false },
+    { station: "Y", line: "L2", minutes: 2, transfer: true },
+  ]);
+  // 出発駅から歩くときは、最初に乗る列車なので、乗り換え時間はかからない
+  assert.deepEqual(times(network, "B"), { B: 0, A: 2, X: 3, Y: 5 });
+});
+
+test("続けては歩かない・使える列車がない駅へは歩かない", () => {
+  const network: Network = {
+    edges: [edge("A", "B", "L1", 2), edge("C", "D", "L2", 2), edge("E", "F", "L3", 2)],
+    walks: [["B", "C", 3], ["C", "E", 1], ["B", "Z", 1]],
+  };
+  const reached = times(network, "B", 10);
+  assert.equal(reached.C, 3);
+  assert.equal(reached.E, undefined); // B→C→E と続けて歩くことになる
+  assert.equal(reached.Z, undefined); // Z には駅間がない（絞り込みで外した路線の駅など）
 });

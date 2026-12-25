@@ -12,6 +12,11 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // テストの出力と、Claude Code の作業ツリー（リポジトリのコピーとビルド結果が入る）
+    "test-results/**",
+    "playwright-report/**",
+    "blob-report/**",
+    ".claude/**",
   ]),
 ]);
 
