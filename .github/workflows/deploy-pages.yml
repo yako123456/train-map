@@ -8,41 +8,44 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+# 権限はジョブごとに、必要なものだけを渡す
+permissions: {}
 
 concurrency:
   # プルリクエストの実行がデプロイを止めないように、グループを分ける
   group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
-  cancel-in-progress: true
+  # 途中で止めてよいのは、プルリクエストの古い実行だけ（デプロイは最後まで行う）
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - id: pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
       - run: npm ci
       - run: npm run lint
       - run: npm test
-      # 画面の E2E テスト（ビルドしたアプリを起動して Chromium で操作する）
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      # 型のチェックもこの中で行われる
       - run: npm run build
         env:
           GITHUB_PAGES: "true"
           # SNS のプレビュー画像などの絶対 URL に使う（例: https://<user>.github.io/train-map）
           SITE_URL: ${{ steps.pages.outputs.base_url }}
-      - run: touch out/.nojekyll
+      # 画面の E2E テスト（上で作った out/ を、公開後と同じ URL の形で配信して Chromium で操作する）
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
       - if: github.event_name != 'pull_request'
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: out
 
@@ -50,9 +53,13 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
